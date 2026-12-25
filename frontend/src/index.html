@@ -8,26 +8,49 @@
   <meta name="theme-color" content="#0a0b09">
   <link rel="icon" type="image/x-icon" href="favicon.ico">
 
-  <!-- Apply the saved / system theme before first paint (no light flash in dark mode) -->
+  <!-- Apply the saved / system theme before first paint -->
   <script>
     (function () {
       try {
         var saved = localStorage.getItem('kpit-theme');
-        var dark = saved ? saved === 'dark' : window.matchMedia('(prefers-color-scheme: dark)').matches;
-        document.documentElement.setAttribute('data-theme', dark ? 'dark' : 'light');
+        var dark = saved
+          ? saved === 'dark'
+          : window.matchMedia('(prefers-color-scheme: dark)').matches;
+
+        document.documentElement.setAttribute(
+          'data-theme',
+          dark ? 'dark' : 'light'
+        );
       } catch (e) {}
     })();
   </script>
 
-  <!-- PRECONNECT : Force le téléchargement prioritaire des polices -->
+  <!-- Google Fonts utilisées par l'interface -->
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 
-  <!-- Google Fonts : Inter (UI) + Space Grotesk (titres) + JetBrains Mono (code) + Material Icons -->
-  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&family=Space+Grotesk:wght@500;600;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
-  <link href="https://fonts.googleapis.com/icon?family=Material+Icons&display=block" rel="stylesheet">
-  <script src="https://accounts.google.com/gsi/client" async defer></script>
+  <link
+    href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&family=Space+Grotesk:wght@500;600;700&family=JetBrains+Mono:wght@400;500&display=swap"
+    rel="stylesheet"
+  >
+
+  <!-- Material Icons local : ne dépend plus de Google Fonts -->
+  <link
+    rel="preload"
+    href="assets/fonts/material-icons.woff2"
+    as="font"
+    type="font/woff2"
+    crossorigin
+  >
+
+  <!-- Google Identity Services -->
+  <script
+    src="https://accounts.google.com/gsi/client"
+    async
+    defer
+  ></script>
 </head>
+
 <body class="mat-typography">
   <app-root></app-root>
 </body>

@@ -10,11 +10,17 @@ from flask_restx import Api, Resource, Namespace
 
 from app.config import config
 from app.extensions import db, migrate, jwt, limiter
+from werkzeug.middleware.proxy_fix import ProxyFix
+
 
 
 def create_app(config_name='development'):
     app = Flask(__name__)
     app.config.from_object(config[config_name])
+
+    # Derrière nginx (1 proxy de confiance) : récupère l'IP réelle du client
+    # pour l'audit et la détection d'anomalies.
+    app.wsgi_app = ProxyFix(app.wsgi_app, x_for=1, x_proto=1, x_host=1)
     
     # Initialiser les extensions
     db.init_app(app)

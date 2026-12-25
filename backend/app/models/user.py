@@ -75,26 +75,16 @@ class User(db.Model):
             return False
 
         stored = self.password
+        if not self._is_bcrypt_hash(stored):
+            return False
 
-        if self._is_bcrypt_hash(stored):
-            try:
-                return bcrypt.checkpw(
-                    plain_password.encode('utf-8'),
-                    stored.encode('utf-8')
-                )
-            except (ValueError, TypeError):
-                return False
-
-        if stored == plain_password:
-            self.set_password(plain_password)
-            try:
-                db.session.add(self)
-                db.session.commit()
-            except Exception:
-                db.session.rollback()
-            return True
-
-        return False
+        try:
+            return bcrypt.checkpw(
+                plain_password.encode('utf-8'),
+                stored.encode('utf-8')
+            )
+        except (ValueError, TypeError):
+            return False
 
     @staticmethod
     def _is_bcrypt_hash(value: str) -> bool:

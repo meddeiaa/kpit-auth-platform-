@@ -3,6 +3,15 @@
 @tailwind components;
 @tailwind utilities;
 
+/* ---------- 0. Local Material Icons font (no Google Fonts dependency) ---------- */
+@font-face {
+  font-family: 'Material Icons';
+  font-style: normal;
+  font-weight: 400;
+  src: url('/assets/fonts/material-icons.woff2') format('woff2');
+  font-display: block;
+}
+
 /* =========================================================
    KPIT DESIGN SYSTEM
    Identity : electric lime on near-black (taken from the KPIT logo)
@@ -419,7 +428,7 @@ mat-icon, .mat-icon {
   -webkit-font-smoothing: antialiased;
   text-rendering: optimizeLegibility;
   font-feature-settings: 'liga';
-  overflow: hidden !important;
+  overflow: visible;
   vertical-align: middle;
 }
 

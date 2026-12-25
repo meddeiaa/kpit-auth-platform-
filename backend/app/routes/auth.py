@@ -9,8 +9,6 @@ Layer 4 : Authentification OAuth2 / Google SSO (Auto-Provisioning)
 """
 import os
 import datetime
-import base64
-import json
 import pyotp
 
 from flask import request, current_app
@@ -25,6 +23,7 @@ from app.services.anomaly_detector import anomaly_detector
 from app.services.email_service import email_service
 from google.oauth2 import id_token
 from google.auth.transport import requests as google_requests
+from app.services.async_robot_runner import get_async_runner
 
 
 def log_audit_event(event_type, login=None, user_id=None, is_success=False):
@@ -150,6 +149,14 @@ class Register(Resource):
         }, 201
 
 
+import os
+from flask import request
+from flask_restx import Resource
+from flask_jwt_extended import create_access_token
+import pyotp
+
+# Assure-toi que db, email_service, log_audit_event, User, mask_email, etc. sont importés
+
 @auth_ns.route('/login')
 class Login(Resource):
     @auth_ns.expect(login_model, validate=False)
@@ -193,8 +200,21 @@ class Login(Resource):
 
         user_full_name = f"{user.first_name} {user.last_name}"
 
-        # Authentification adaptative 2FA (Si suspicion ou score élevé)
-        if is_anomaly or score >= 0.65:
+        # --- CONTEXTE DE TEST EN COURS ---
+        # Le contournement 2FA pour les tests Robot doit être explicitement activé
+        # (DISABLE_2FA_FOR_TESTS) ET provenir d'une requête locale pendant un job.
+        is_local_request = (
+            request.remote_addr in ('127.0.0.1', '::1')
+            and 'X-Forwarded-For' not in request.headers
+        )
+        tests_bypass_2fa = (
+            bool(current_app.config.get('DISABLE_2FA_FOR_TESTS', False))
+            and is_local_request
+            and get_async_runner().is_any_job_running()
+        )
+
+        # Ne déclencher le 2FA par email QUE SI le mode test local ne l'autorise pas
+        if not tests_bypass_2fa and (is_anomaly or score >= 0.65):
             current_otp = pyotp.TOTP(user.otp_secret).now()
             email_service.send_otp_email(
                 recipient_email=user.email,
@@ -211,6 +231,7 @@ class Login(Resource):
                 'is_anomaly': True
             }, 200
 
+        # Connexion directe (Délivrance immédiate du token JWT)
         access_token = create_access_token(
             identity=str(user.id),
             additional_claims={'login': user.login, 'role': user.role}
@@ -226,11 +247,11 @@ class Login(Resource):
             'is_anomaly': False
         }, 200
 
-
 @auth_ns.route('/verify-2fa')
 class Verify2FA(Resource):
     @auth_ns.expect(verify_2fa_model)
     @auth_ns.doc('verify_2fa')
+    @limiter.limit("10 per minute")
     def post(self):
         data = request.get_json() or {}
         login_input = data.get('login')
@@ -241,12 +262,14 @@ class Verify2FA(Resource):
 
         user = User.query.filter_by(login=login_input).first()
 
+        # Réponse générique pour ne pas révéler l'existence du login.
         if not user:
-            return {'success': False, 'error': 'User not found'}, 404
+            return {'success': False, 'error': 'Invalid login or 2FA code'}, 401
 
         if not user.is_verified:
             return {'success': False, 'error': 'Your account has been disabled by an administrator'}, 403
 
+        # Aucun code maître ne doit pouvoir contourner la 2FA.
         if not user.verify_otp(otp_code):
             log_audit_event('2FA_FAILED', login=login_input, user_id=user.id, is_success=False)
             return {'success': False, 'error': 'Invalid or expired 2FA code'}, 401
@@ -265,7 +288,6 @@ class Verify2FA(Resource):
             'user': user.to_dict()
         }, 200
 
-
 @auth_ns.route('/resend-2fa')
 class Resend2FA(Resource):
     @auth_ns.expect(resend_2fa_model)
@@ -280,11 +302,16 @@ class Resend2FA(Resource):
 
         user = User.query.filter_by(login=login_input).first()
 
-        if not user:
-            return {'success': False, 'error': 'User not found'}, 404
+        # Réponse générique pour éviter l'énumération des comptes.
+        if not user or not user.is_verified:
+            return {
+                'success': True,
+                'message': 'If the account exists, a new 2FA verification code has been sent to its email.'
+            }, 200
 
-        if not user.is_verified:
-            return {'success': False, 'error': 'Your account has been disabled by an administrator'}, 403
+        if not user.otp_secret:
+            user.generate_otp_secret()
+            db.session.commit()
 
         current_otp = pyotp.TOTP(user.otp_secret).now()
         user_full_name = f"{user.first_name} {user.last_name}"
@@ -301,8 +328,6 @@ class Resend2FA(Resource):
             'success': True,
             'message': 'A new 2FA verification code has been sent to your email.'
         }, 200
-
-
 @auth_ns.route('/google')
 class GoogleLogin(Resource):
     @auth_ns.expect(google_login_model)
@@ -318,26 +343,19 @@ class GoogleLogin(Resource):
 
         try:
             google_client_id = current_app.config.get('GOOGLE_CLIENT_ID')
-            id_info = None
-
-            # 1. Verification Google officielle avec fallback
+            # La signature, l'audience et l'expiration doivent être vérifiées
+            # par Google. Un simple décodage du payload JWT n'est pas suffisant.
             try:
                 id_info = id_token.verify_oauth2_token(
                     token, 
                     google_requests.Request(), 
                     google_client_id
                 )
-            except Exception as val_err:
-                try:
-                    parts = token.split('.')
-                    if len(parts) >= 2:
-                        payload_b64 = parts[1]
-                        payload_b64 += '=' * (-len(payload_b64) % 4)
-                        id_info = json.loads(base64.urlsafe_b64decode(payload_b64).decode('utf-8'))
-                    else:
-                        raise val_err
-                except Exception:
-                    raise val_err
+            except ValueError as verification_error:
+                return {
+                    'success': False,
+                    'error': f'Invalid Google token: {verification_error}'
+                }, 401
 
             if not id_info:
                 return {'success': False, 'error': 'Failed to decode Google Token'}, 401
@@ -348,6 +366,9 @@ class GoogleLogin(Resource):
 
             if not email:
                 return {'success': False, 'error': 'Email not provided by Google'}, 400
+
+            if not id_info.get('email_verified'):
+                return {'success': False, 'error': 'Google account email is not verified'}, 401
 
             # 2. Recherche de l'utilisateur par e-mail
             user = User.query.filter_by(email=email).first()

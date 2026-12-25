@@ -26,6 +26,12 @@ class Config:
     LLM_PROVIDER = os.getenv('LLM_PROVIDER', 'groq')
     GROQ_API_KEY = os.getenv('GROQ_API_KEY', '')
 
+    # Autorise le contournement de la 2FA uniquement pour les tests Robot
+    # locaux pendant qu'un job tourne (opt-in explicite, jamais par défaut).
+    DISABLE_2FA_FOR_TESTS = os.getenv(
+        'DISABLE_2FA_FOR_TESTS', 'false'
+    ).strip().lower() in ('1', 'true', 'yes', 'on')
+
     JSON_SORT_KEYS = False
     RESTX_MASK_SWAGGER = False
     SQLALCHEMY_TRACK_MODIFICATIONS = False

@@ -230,3 +230,6 @@ dist/
 *.log
 .env
 .env.txt
+
+AGENTS.md
+.opencode/

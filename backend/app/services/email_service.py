@@ -50,7 +50,7 @@ class EmailService:
             
             <div class="code-box">{otp_code}</div>
             
-            <p style="font-size: 12px; color: #64748b;">This code is valid for <strong>10 minutes</strong>. If you did not attempt to sign in, please change your password immediately.</p>
+            <p style="font-size: 12px; color: #64748b;">This code expires in about <strong>90 seconds</strong>. If you did not attempt to sign in, please change your password immediately.</p>
             
             <div class="footer">
               &copy; 2026 KPIT Auth Platform — AI-Enhanced Security Framework
@@ -79,8 +79,8 @@ class EmailService:
             except Exception as e:
                 print(f"❌ [BREVO SMTP ERROR] {e}")
 
-        # Fallback console si .env incomplet
-        print(f"\n📧 [MOCK OUTBOX] OTP Code for {recipient_email}: {otp_code}\n")
+        # Fallback console si .env incomplet : ne jamais journaliser l'OTP en clair.
+        print(f"📧 [MOCK OUTBOX] 2FA code generated for {recipient_email} (SMTP not configured, email not sent)")
         return True
 
 

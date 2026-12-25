@@ -14,9 +14,18 @@ from app.services.robot_parser import get_default_parser
 from app.services.robot_runner import get_default_runner
 from app.services.async_robot_runner import get_async_runner
 from app.services.robot_file_manager import get_file_manager
+from app.services.robot_validation_service import robot_validation_service
 from app.utils.decorators import roles_required
+from app.utils.safe_paths import (
+    UnsafePathError,
+    resolve_filename,
+    resolve_report_file,
+    resolve_report_folder,
+    resolve_suite,
+)
 import logging
 from pathlib import Path
+from app import db
 
 logger = logging.getLogger(__name__)
 test_ns = Namespace(
@@ -48,7 +57,9 @@ generate_test_model = test_ns.model('GenerateTest', {
 
 save_test_model = test_ns.model('SaveTestRequest', {
     'filename': fields.String(required=True, description='Nom du fichier (ex: test_login_ai.robot)'),
-    'content': fields.String(required=True, description='Contenu Robot Framework')
+    'content': fields.String(required=True, description='Contenu Robot Framework'),
+    'target_suite': fields.String(description='Suite KPIT cible si le contenu est un cas seul'),
+    'target_url': fields.String(description='URL externe si le contenu est une suite autonome')
 })
 
 
@@ -108,7 +119,7 @@ class TestCasesBySuite(Resource):
     def get(self, suite_name):
         try:
             parser = get_default_parser()
-            file_path = os.path.join(str(parser.suites_directory), suite_name)
+            file_path = resolve_suite(parser.suites_directory, suite_name)
             test_cases = parser.parse_file(file_path)
             return {
                 'success': True,
@@ -116,6 +127,8 @@ class TestCasesBySuite(Resource):
                 'count': len(test_cases),
                 'test_cases': test_cases,
             }, 200
+        except UnsafePathError:
+            return {'success': False, 'error': 'Invalid suite file'}, 400
         except Exception as e:
             return {'success': False, 'error': str(e)}, 500
 
@@ -211,6 +224,8 @@ class TestReport(Resource):
     """Servir le rapport synthétique HTML (report.html)."""
     
     @test_ns.doc('get_report')
+    @jwt_required()
+    @roles_required('admin', 'tester', 'viewer')
     def get(self):
         results_dir = _results_dir()
         report_path = os.path.join(results_dir, 'report.html')
@@ -230,6 +245,8 @@ class TestLogFile(Resource):
     """Servir le journal détaillé pas à pas (log.html)."""
     
     @test_ns.doc('get_log')
+    @jwt_required()
+    @roles_required('admin', 'tester', 'viewer')
     def get(self):
         results_dir = _results_dir()
         log_path = os.path.join(results_dir, 'log.html')
@@ -249,6 +266,8 @@ class TestArtifacts(Resource):
     """Servir les fichiers de preuves et screenshots."""
     
     @test_ns.doc('get_artifact')
+    @jwt_required()
+    @roles_required('admin', 'tester', 'viewer')
     def get(self, filename):
         if '..' in filename or filename.startswith('/'):
             return {'success': False, 'error': 'Invalid filename'}, 400
@@ -279,29 +298,6 @@ class TestCaseAdd(Resource):
         if success:
             return {'success': True, 'message': message, 'test': new_test}, 201
         return {'success': False, 'error': message}, 400
-
-
-@test_ns.route('/suites/<string:suite_name>/cases/<string:test_id>')
-class TestCaseManage(Resource):
-    @test_ns.expect(test_case_model)
-    @test_ns.doc('update_test_case')
-    @jwt_required()
-    @roles_required('admin')
-    def put(self, suite_name, test_id):
-        data = request.get_json() or {}
-        success, message = get_file_manager().update_test_case(suite_name, test_id, data)
-        if success:
-            return {'success': True, 'message': message}, 200
-        return {'success': False, 'error': message}, 404
-
-    @test_ns.doc('delete_test_case')
-    @jwt_required()
-    @roles_required('admin')
-    def delete(self, suite_name, test_id):
-        success, message = get_file_manager().delete_test_case(suite_name, test_id)
-        if success:
-            return {'success': True, 'message': message}, 200
-        return {'success': False, 'error': message}, 404
 
 
 # ============================================
@@ -338,6 +334,8 @@ class GenerateTestScript(Resource):
                 target_url=target_url or None,
                 test_data=test_data or None
             )
+            if result.get('status') == 'error':
+                return result, 422
             return result, 200
         except Exception as e:
             logger.exception("AI generation failed")
@@ -356,51 +354,62 @@ class SaveGeneratedTestScript(Resource):
         data = request.get_json() or {}
         filename = data.get('filename', '').strip()
         content = data.get('content', '').strip()
+        target_suite = (data.get('target_suite') or '03_ui_tests.robot').strip()
+        target_url = (data.get('target_url') or '').strip() or None
         
         if not filename or not content:
             return {'message': 'Le nom de fichier et le contenu sont requis'}, 400
             
-        safe_filename = os.path.basename(filename)
-        if not safe_filename.endswith('.robot'):
-            safe_filename += '.robot'
-            
         try:
             parser = get_default_parser()
-            suites_dir = str(parser.suites_directory)
+            suites_dir = parser.suites_directory
             os.makedirs(suites_dir, exist_ok=True)
-            file_path = os.path.join(suites_dir, safe_filename)
-            
-            if os.path.exists(file_path):
-                import re
-                test_case_match = re.search(r'\*\*\* Test Cases \*\*\*\s*(.*)', content, re.DOTALL)
-                test_case_body = test_case_match.group(1).strip() if test_case_match else content
-                
-                with open(file_path, 'a', encoding='utf-8') as f:
-                    f.write(f"\n\n{test_case_body}\n")
+            safe_filename = filename
+            if not safe_filename.endswith('.robot'):
+                safe_filename += '.robot'
+
+            is_standalone = '*** Settings ***' in content and '*** Test Cases ***' in content
+            validation = robot_validation_service.validate(
+                content,
+                target_suite=target_suite,
+                target_url=(target_url or '__standalone__') if is_standalone else None,
+            )
+            if not validation['valid']:
+                return {
+                    'message': 'Le script Robot est refusé car la validation dry-run a échoué.',
+                    'validation': validation,
+                }, 400
+
+            if is_standalone:
+                file_path = resolve_filename(suites_dir, safe_filename, suffix='.robot')
+                normalized_code = validation['normalized_code']
             else:
-                with open(file_path, 'w', encoding='utf-8') as f:
-                    f.write(content)
-                
+                target_path = resolve_suite(suites_dir, target_suite)
+                if not target_path.exists():
+                    return {'message': f'Suite cible introuvable: {target_suite}'}, 400
+                file_path = target_path
+                normalized_code = validation['normalized_code']
+
+            with open(file_path, 'a' if (not is_standalone and file_path.exists()) else 'w', encoding='utf-8') as f:
+                if not is_standalone and file_path.stat().st_size > 0:
+                    f.write('\n\n')
+                f.write(normalized_code.rstrip() + '\n')
+
             return {
-                'message': f'Test enregistré dans {safe_filename}', 
-                'file_path': file_path,
-                'file_name': safe_filename
+                'message': f'Test enregistré dans {file_path.name}', 
+                'file_path': str(file_path),
+                'file_name': file_path.name,
+                'validation': validation,
             }, 201
+        except UnsafePathError:
+            return {'message': 'Nom de fichier Robot invalide'}, 400
         except Exception as e:
             return {'message': f'Erreur d\'écriture fichier: {str(e)}'}, 500
-
-def _results_root() -> Path:
-    if os.path.exists('/app/robot_tests/results'):
-        return Path('/app/robot_tests/results')
-    # local: backend/app/routes → ../../../robot_tests/results
-    current = Path(__file__).resolve().parent
-    project_root = current.parent.parent.parent
-    return project_root / 'robot_tests' / 'results'
-
 
 @test_ns.route('/history')
 class TestHistory(Resource):
     @jwt_required()
+    @roles_required('admin', 'tester', 'viewer')
     @test_ns.doc(security='Bearer')
     def get(self):
         """Liste les jobs d'exécution (mémoire process) du plus récent au plus ancien."""
@@ -428,6 +437,7 @@ class TestHistory(Resource):
 @test_ns.route('/history/<string:job_id>')
 class TestHistoryDetail(Resource):
     @jwt_required()
+    @roles_required('admin', 'tester', 'viewer')
     @test_ns.doc(security='Bearer')
     def get(self, job_id):
         runner = get_async_runner()
@@ -440,6 +450,7 @@ class TestHistoryDetail(Resource):
 @test_ns.route('/reports')
 class TestReportsList(Resource):
     @jwt_required()
+    @roles_required('admin', 'tester', 'viewer')
     @test_ns.doc(security='Bearer')
     def get(self):
         """Scanne robot_tests/results pour lister les rapports report.html / log.html."""
@@ -489,12 +500,16 @@ class TestReportsList(Resource):
 @test_ns.route('/reports/file/<path:subpath>')
 class TestReportFile(Resource):
     @jwt_required()
+    @roles_required('admin', 'tester', 'viewer')
     @test_ns.doc(security='Bearer')
     def get(self, subpath):
         """Sert un fichier de rapport de façon sécurisée (pas de path traversal)."""
         root = _results_root().resolve()
-        target = (root / subpath).resolve()
-        if not str(target).startswith(str(root)) or not target.exists():
+        try:
+            target = resolve_report_file(root, subpath)
+        except UnsafePathError:
+            return {'success': False, 'message': 'Report file not found'}, 404
+        if not target.is_file():
             return {'success': False, 'message': 'Report file not found'}, 404
         return send_from_directory(target.parent, target.name)     
 
@@ -526,6 +541,7 @@ def _results_root() -> Path:
 @test_ns.route('/reports/pdf/<string:folder>')
 class TestReportPdf(Resource):
     @jwt_required()
+    @roles_required('admin', 'tester', 'viewer')
     @test_ns.doc(security='Bearer')
     def get(self, folder):
         """
@@ -534,15 +550,46 @@ class TestReportPdf(Resource):
         """
         try:
             root = _results_root()
+            safe_folder = resolve_report_folder(root, folder).name if folder != 'latest' else 'latest'
             pdf_bytes = pdf_report_service.generate_from_folder(root, folder)
-            filename = f"KPIT_Test_Report_{folder}.pdf"
+            filename = f"KPIT_Test_Report_{safe_folder}.pdf"
             return send_file(
                 BytesIO(pdf_bytes),
                 mimetype='application/pdf',
                 as_attachment=True,
                 download_name=filename
             )
+        except UnsafePathError:
+            return {'success': False, 'message': 'Invalid report folder'}, 400
         except FileNotFoundError as e:
             return {'success': False, 'message': str(e)}, 404
         except Exception as e:
-            return {'success': False, 'message': f'PDF generation failed: {str(e)}'}, 500           
+            return {'success': False, 'message': f'PDF generation failed: {str(e)}'}, 500    
+
+        
+from urllib.parse import unquote
+
+@test_ns.route('/suites/<string:suite_name>/cases/<path:test_id>')
+class TestCaseManage(Resource):
+    @test_ns.expect(test_case_model)
+    @test_ns.doc('update_test_case')
+    @jwt_required()
+    @roles_required('admin')
+    def put(self, suite_name, test_id):
+        test_id = unquote(test_id).strip()
+        data = request.get_json() or {}
+        success, message = get_file_manager().update_test_case(suite_name, test_id, data)
+        if success:
+            return {'success': True, 'message': message}, 200
+        return {'success': False, 'error': message}, 404
+
+    @test_ns.doc('delete_test_case')
+    @jwt_required()
+    @roles_required('admin')
+    def delete(self, suite_name, test_id):
+        test_id = unquote(test_id).strip()
+        success, message = get_file_manager().delete_test_case(suite_name, test_id)
+        if success:
+            return {'success': True, 'message': message}, 200
+        return {'success': False, 'error': message}, 404               
+        

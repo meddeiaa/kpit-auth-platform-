@@ -286,14 +286,16 @@
 
         <div class="completion-icon" *ngIf="isJobCancelled || (currentJob && (currentJob.status === 'completed' || currentJob.status === 'failed'))">
           <mat-icon *ngIf="isJobCancelled" class="icon-cancelled">block</mat-icon>
-          <mat-icon *ngIf="!isJobCancelled && currentJob && currentJob.failed === 0" class="icon-success">check_circle</mat-icon>
-          <mat-icon *ngIf="!isJobCancelled && currentJob && currentJob.failed > 0" class="icon-partial">warning</mat-icon>
+          <mat-icon *ngIf="!isJobCancelled && currentJob && currentJob.status === 'completed' && currentJob.failed === 0" class="icon-success">check_circle</mat-icon>
+          <mat-icon *ngIf="!isJobCancelled && currentJob && currentJob.status === 'completed' && currentJob.failed > 0" class="icon-partial">warning</mat-icon>
+          <mat-icon *ngIf="!isJobCancelled && currentJob && currentJob.status === 'failed'" class="icon-partial">error</mat-icon>
         </div>
         
         <h3 *ngIf="!isJobCancelled && currentJob && (currentJob.status === 'starting' || currentJob.status === 'running')">Running Tests</h3>
         <h3 *ngIf="isJobCancelled">Execution Cancelled</h3>
         <h3 *ngIf="!isJobCancelled && currentJob && currentJob.status === 'completed' && currentJob.failed === 0">All Tests Passed</h3>
-        <h3 *ngIf="!isJobCancelled && currentJob && ((currentJob.status === 'completed' && currentJob.failed > 0) || (currentJob.status === 'failed'))">Tests Completed</h3>
+        <h3 *ngIf="!isJobCancelled && currentJob && currentJob.status === 'completed' && currentJob.failed > 0">Tests Completed</h3>
+        <h3 *ngIf="!isJobCancelled && currentJob && currentJob.status === 'failed'">Execution Failed</h3>
         
         <p class="loading-subtitle" *ngIf="!isJobCancelled && currentJob && (currentJob.status === 'starting' || currentJob.status === 'running') && currentJob.current_test">
           {{ currentJob.current_test }}
@@ -301,8 +303,11 @@
         <p class="loading-subtitle subtitle-cancelled" *ngIf="isJobCancelled">
           Test process was stopped by user.
         </p>
-        <p class="loading-subtitle" *ngIf="!isJobCancelled && currentJob && (currentJob.status === 'completed' || currentJob.status === 'failed')">
+        <p class="loading-subtitle" *ngIf="!isJobCancelled && currentJob && currentJob.status === 'completed'">
           Finalizing results...
+        </p>
+        <p class="loading-subtitle subtitle-cancelled" *ngIf="!isJobCancelled && currentJob && currentJob.status === 'failed'">
+          {{ currentJob.error || 'Test execution failed.' }}
         </p>
       </div>
       
@@ -366,7 +371,7 @@
       </div>
 
       <div class="completion-actions" *ngIf="isJobCancelled || (currentJob && (currentJob.status === 'completed' || currentJob.status === 'failed'))">
-        <button mat-flat-button (click)="openReport()" class="report-btn">
+        <button mat-flat-button (click)="openReport()" class="report-btn" *ngIf="!isJobCancelled && currentJob && currentJob.status === 'completed' && currentJob.report_available">
           <mat-icon>description</mat-icon>
           View Report
         </button>

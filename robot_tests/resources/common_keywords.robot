@@ -143,6 +143,23 @@ Login Should Fail With Unauthorized
     RETURN           ${response}
 
 
+Delete Test User As Admin
+    [Documentation]    Delete a dynamically created test user using the admin account.
+    [Arguments]        ${user_id}
+
+    ${admin_response}=    Login User    ${AHMED_LOGIN}    ${AHMED_PASSWORD}
+    ${admin_token}=       Set Variable    ${admin_response.json()}[access_token]
+    ${headers}=           Create Dictionary    Authorization=Bearer ${admin_token}
+    ${delete_response}=   DELETE On Session
+    ...                   ${SESSION_NAME}
+    ...                   /users/${user_id}
+    ...                   headers=${headers}
+    ...                   expected_status=${STATUS_OK}
+    Should Be Equal As Numbers    ${delete_response.status_code}    ${STATUS_OK}
+    Should Be Equal    ${delete_response.json()}[success]    ${True}
+    RETURN    ${delete_response}
+
+
 # =============================================================
 # RESPONSE VALIDATION
 # =============================================================

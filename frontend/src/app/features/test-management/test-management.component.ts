@@ -4,6 +4,7 @@ import { Component, OnInit, OnDestroy } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { FormsModule } from '@angular/forms';
 import { Router } from '@angular/router';
+import { HttpClient } from '@angular/common/http';
 
 // Angular Material
 import { MatCardModule } from '@angular/material/card';
@@ -31,7 +32,7 @@ import { MatDialog, MatDialogModule } from '@angular/material/dialog';
 import { MatPaginatorModule, PageEvent } from '@angular/material/paginator';
 
 
-import { Subscription } from 'rxjs';
+import { forkJoin, Subscription } from 'rxjs';
 import { TestCaseDialogComponent } from './test-case-dialog/test-case-dialog.component';
 import { User } from '../../core/models/auth.model';
 import { TestCase, JobStatus, RunTestsResponse, TestResult } from '../../core/models/test.model';
@@ -118,7 +119,8 @@ export class TestManagementComponent implements OnInit, OnDestroy {
     private authService: AuthService,
     private router: Router,
     private snackBar: MatSnackBar,
-    private dialog: MatDialog 
+    private dialog: MatDialog,
+    private http: HttpClient
   ) {}
 
   ngOnInit(): void {
@@ -416,9 +418,100 @@ export class TestManagementComponent implements OnInit, OnDestroy {
   }
 
   openReport(): void {
-    // same base as every other API call: '/api' behind nginx (Docker), localhost:5000 in dev
+    if (!this.lastResults?.report_available) {
+      this.showMessage('No report available for this run', 'warning');
+      return;
+    }
+
+    // A direct window.open() bypasses Angular HttpClient and therefore does not
+    // receive the Authorization header from authInterceptor. Fetch the report
+    // through HttpClient first, then display the authenticated Blob in a tab.
     const reportUrl = `${environment.apiUrl}/tests/report`;
-    window.open(reportUrl, '_blank');
+    const reportWindow = window.open('', '_blank');
+
+    if (!reportWindow) {
+      this.showMessage('Please allow pop-ups to view the report', 'warning');
+      return;
+    }
+
+    reportWindow.document.title = 'KPIT Test Report';
+    reportWindow.document.body.innerHTML = '<p>Loading report...</p>';
+
+    const logUrl = `${environment.apiUrl}/tests/log`;
+
+    // Robot's report.html contains a relative `log.html` link. Fetch both
+    // documents through HttpClient so the interceptor adds the JWT to both.
+    forkJoin({
+      report: this.http.get(reportUrl, { responseType: 'text' }),
+      log: this.http.get(logUrl, { responseType: 'text' })
+    }).subscribe({
+      next: ({ report, log }) => {
+        // Robot generates relative links (log.html and report.html). Because
+        // both pages are displayed as Blob URLs, those links must be routed
+        // locally instead of issuing a new unauthenticated HTTP request.
+        const navigationScript = `
+          <script>
+            (function () {
+              document.addEventListener('click', function (event) {
+                var element = event.target instanceof Element ? event.target : null;
+                if (!element) return;
+
+                var anchor = element.closest('a');
+                var clickable = anchor || element.closest('[onclick]');
+                if (!clickable) return;
+
+                var value = anchor
+                  ? (anchor.getAttribute('href') || '')
+                  : (clickable.getAttribute('onclick') || '');
+                var match = value.match(/(log|report)\\.html([^\\s'"<>)]*)?/);
+                if (!match) return;
+
+                try {
+                  var navigation = JSON.parse(window.name || '{}');
+                  var destination = navigation[match[1]];
+                  if (!destination) return;
+                  event.preventDefault();
+                  event.stopPropagation();
+                  window.location.href = destination + (match[2] || '');
+                } catch (_) {
+                  // Leave the original Robot behavior untouched if navigation
+                  // metadata is unavailable.
+                }
+              }, true);
+            })();
+          </script>
+        `;
+        const injectNavigation = (html: string): string =>
+          html.includes('</body>')
+            ? html.replace('</body>', `${navigationScript}</body>`)
+            : `${html}${navigationScript}`;
+
+        const reportBlob = new Blob([injectNavigation(report)], { type: 'text/html' });
+        const logBlob = new Blob([injectNavigation(log)], { type: 'text/html' });
+        const reportObjectUrl = window.URL.createObjectURL(reportBlob);
+        const logObjectUrl = window.URL.createObjectURL(logBlob);
+
+        // window.name survives navigation from report Blob to log Blob and
+        // gives both documents the authenticated local destination of the other.
+        reportWindow.name = JSON.stringify({
+          report: reportObjectUrl,
+          log: logObjectUrl
+        });
+        reportWindow.location.href = reportObjectUrl;
+
+        // Keep both object URLs alive long enough for the new tab and its log
+        // link to load, then release them from browser memory.
+        window.setTimeout(() => {
+          window.URL.revokeObjectURL(reportObjectUrl);
+          window.URL.revokeObjectURL(logObjectUrl);
+        }, 60_000);
+      },
+      error: (error) => {
+        reportWindow.close();
+        console.error('Failed to open test report:', error);
+        this.showMessage('Failed to open test report', 'error');
+      }
+    });
   }
 
   closeOverlay(): void {
@@ -427,11 +520,14 @@ export class TestManagementComponent implements OnInit, OnDestroy {
     if (this.isJobCancelled) {
       this.showMessage('Test execution was cancelled', 'warning');
     } else if (this.lastResults) {
-      const message = this.lastResults.failed === 0
-        ? `All ${this.lastResults.passed} tests passed in ${this.formatElapsed()}`
-        : `${this.lastResults.passed}/${this.lastResults.total} passed, ${this.lastResults.failed} failed`;
+      const interrupted = this.lastResults.return_code !== 0 && this.lastResults.failed === 0;
+      const message = interrupted
+        ? 'Test execution failed or was interrupted'
+        : this.lastResults.failed === 0
+          ? `All ${this.lastResults.passed} tests passed in ${this.formatElapsed()}`
+          : `${this.lastResults.passed}/${this.lastResults.total} passed, ${this.lastResults.failed} failed`;
       
-      this.showMessage(message, this.lastResults.failed === 0 ? 'success' : 'warning');
+      this.showMessage(message, interrupted ? 'error' : (this.lastResults.failed === 0 ? 'success' : 'warning'));
     }
 
     this.currentJob = null;
@@ -618,8 +714,16 @@ export class TestManagementComponent implements OnInit, OnDestroy {
   }
 
   deleteTest(test: TestCase): void {
+    // Utiliser l'ID s'il existe, sinon basculer sur le nom
+    const identifier = (test.id && test.id.trim()) ? test.id.trim() : test.name?.trim();
+
+    if (!identifier) {
+      this.showMessage('Cannot delete: test identifier is missing', 'error');
+      return;
+    }
+
     const snackRef = this.snackBar.open(
-      `Delete test ${test.id}?`,
+      `Delete test "${identifier}"?`,
       'CONFIRM',
       {
         duration: 5000,
@@ -631,9 +735,9 @@ export class TestManagementComponent implements OnInit, OnDestroy {
 
     snackRef.onAction().subscribe(() => {
       this.isLoading = true;
-      this.testService.deleteTestCase(test.file_name, test.id).subscribe({
+      this.testService.deleteTestCase(test.file_name, identifier).subscribe({
         next: () => {
-          this.showMessage(`Test ${test.id} deleted successfully`, 'success');
+          this.showMessage(`Test "${identifier}" deleted successfully`, 'success');
           this.loadTests();
         },
         error: (err) => {
@@ -661,7 +765,8 @@ generateTestWithAI(): void {
       this.aiRequirement.trim(),
       defaultTestName,
       this.targetUrl?.trim() || undefined,
-      this.testData?.trim() || undefined
+      this.testData?.trim() || undefined,
+      this.selectedSuite !== 'all' ? this.selectedSuite : '03_ui_tests.robot'
     ).subscribe({
       next: (res) => {
         this.isGenerating = false;
@@ -679,7 +784,9 @@ generateTestWithAI(): void {
       error: (err) => {
         this.isGenerating = false;
         console.error('AI generation error:', err);
-        const msg = err.error?.message || err.error?.error || 'AI generation failed.';
+        const msg = err.error?.validation?.error
+          ? `Robot validation failed: ${err.error.validation.error}`
+          : (err.error?.message || err.error?.error || 'AI generation failed.');
         this.showMessage(msg, 'error');
       }
     });
@@ -696,9 +803,14 @@ saveGeneratedTest(): void {
 
     const fileName = `test_ai_${Date.now()}.robot`;
 
-    this.testService.saveGeneratedTest(fileName, this.generatedCode).subscribe({
-      next: () => {
-        this.showMessage(`File ${fileName} saved successfully.`, 'success');
+    this.testService.saveGeneratedTest(
+      fileName,
+      this.generatedCode,
+      this.selectedSuite !== 'all' ? this.selectedSuite : '03_ui_tests.robot',
+      this.targetUrl?.trim() || undefined
+    ).subscribe({
+      next: (res) => {
+        this.showMessage(`Test saved in ${res.file_name || fileName}.`, 'success');
         this.generatedCode = '';
         this.aiRequirement = '';
         this.targetUrl = '';
@@ -707,7 +819,10 @@ saveGeneratedTest(): void {
       },
       error: (err) => {
         console.error('Save generated script error:', err);
-        this.showMessage('Unable to save the test file.', 'error');
+        const msg = err.error?.validation?.error
+          ? `Robot validation failed: ${err.error.validation.error}`
+          : 'Unable to save the test file.';
+        this.showMessage(msg, 'error');
       }
     });
   }

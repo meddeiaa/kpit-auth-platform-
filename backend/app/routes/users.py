@@ -3,6 +3,7 @@ from flask_restx import Namespace, Resource, fields
 from app.extensions import db
 from app.models.user import User
 from app.services.audit_service import log_audit_event
+from app.utils.decorators import roles_required
 from flask_jwt_extended import jwt_required, get_jwt_identity
 
 users_ns = Namespace('users', description='User Management Operations')
@@ -23,6 +24,7 @@ user_create_model = users_ns.model('UserCreateByAdmin', {
 @users_ns.route('')
 class UserList(Resource):
     @jwt_required()
+    @roles_required('admin')
     @users_ns.doc('list_users')
     def get(self):
         """Récupère la liste complète des utilisateurs"""

@@ -1,10 +1,11 @@
 import { Injectable } from '@angular/core';
-import { HttpClient } from '@angular/common/http';
+import { HttpClient, HttpHeaders } from '@angular/common/http';
 import { Observable } from 'rxjs';
 
 import { switchMap, takeWhile, catchError } from 'rxjs/operators';
 
 import { environment } from '../../../environments/environment';
+import { AuthService } from './auth.service';
 export interface AIGenerateResponse {
   generated_code: string;
   code: string;
@@ -34,17 +35,29 @@ export class TestManagementService {
   
   private apiUrl = `${environment.apiUrl}/tests`;
 
-  constructor(private http: HttpClient) {}
+  constructor(private http: HttpClient, private authService: AuthService) {}
+
+  private authHeaders(): HttpHeaders {
+    const token = this.authService.getToken();
+    return token
+      ? new HttpHeaders({ Authorization: `Bearer ${token}` })
+      : new HttpHeaders();
+  }
 
   addTestCase(suiteName: string, data: TestCaseRequest): Observable<TestCaseMutationResponse> {
     return this.http.post<TestCaseMutationResponse>(`${this.apiUrl}/suites/${suiteName}/cases`, data);
   }
 
   updateTestCase(suiteName: string, testId: string, data: TestCaseRequest): Observable<TestCaseMutationResponse> {
-    return this.http.put<TestCaseMutationResponse>(`${this.apiUrl}/suites/${suiteName}/cases/${testId}`, data);
+    const encodedSuite = encodeURIComponent(suiteName);
+    const encodedId = encodeURIComponent(testId);
+    return this.http.put<TestCaseMutationResponse>(`${this.apiUrl}/suites/${encodedSuite}/cases/${encodedId}`, data);
   }
+
   deleteTestCase(suiteName: string, testId: string): Observable<TestCaseMutationResponse> {
-    return this.http.delete<TestCaseMutationResponse>(`${this.apiUrl}/suites/${suiteName}/cases/${testId}`);
+    const encodedSuite = encodeURIComponent(suiteName);
+    const encodedId = encodeURIComponent(testId);
+    return this.http.delete<TestCaseMutationResponse>(`${this.apiUrl}/suites/${encodedSuite}/cases/${encodedId}`);
   }
 
 
@@ -122,13 +135,26 @@ cancelJob(jobId: string): Observable<any> {
     if (testData) body['test_data'] = testData;
     if (targetSuite) body['target_suite'] = targetSuite;
 
-    return this.http.post<any>(`${this.apiUrl}/generate`, body);
+    return this.http.post<any>(`${this.apiUrl}/generate`, body, {
+      headers: this.authHeaders()
+    });
   } 
 
-saveGeneratedTest(filename: string, content: string): Observable<{ message: string; file_path: string }> {
-  return this.http.post<{ message: string; file_path: string }>(
+saveGeneratedTest(
+  filename: string,
+  content: string,
+  targetSuite?: string,
+  targetUrl?: string
+): Observable<{ message: string; file_path: string; file_name?: string; validation?: any }> {
+  return this.http.post<{ message: string; file_path: string; file_name?: string; validation?: any }>(
     `${this.apiUrl}/save-generated`,
-    { filename, content }
+    {
+      filename,
+      content,
+      ...(targetSuite ? { target_suite: targetSuite } : {}),
+      ...(targetUrl ? { target_url: targetUrl } : {})
+    },
+    { headers: this.authHeaders() }
   );
 }
 getTestHistory(): Observable<any> {

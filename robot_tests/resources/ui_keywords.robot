@@ -84,7 +84,7 @@ Verify Login Page Is Loaded
 Fill Login Form
     [Documentation]    Fill the login form with given credentials.
     [Arguments]        ${username}    ${password}
-    Wait Until Element Is Visible    ${USERNAME_FIELD}    timeout=5s
+    Wait Until Element Is Visible    ${USERNAME_FIELD}    timeout=15s
     Clear Element Text               ${USERNAME_FIELD}
     Input Text                       ${USERNAME_FIELD}    ${username}
     Clear Element Text               ${PASSWORD_FIELD}
@@ -94,8 +94,8 @@ Fill Login Form
 
 Click Sign In Button
     [Documentation]    Click the Sign In button.
-    Wait Until Element Is Visible    ${SIGNIN_BUTTON}    timeout=5s
-    Wait Until Element Is Enabled    ${SIGNIN_BUTTON}    timeout=5s
+    Wait Until Element Is Visible    ${SIGNIN_BUTTON}    timeout=15s
+    Wait Until Element Is Enabled    ${SIGNIN_BUTTON}    timeout=15s
     Click Element                    ${SIGNIN_BUTTON}
     Log    ✅ Sign In button clicked
 

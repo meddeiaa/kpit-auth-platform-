@@ -216,10 +216,19 @@ export class TestCaseDialogComponent implements OnInit {
       targetFile += '.robot';
     }
 
-    this.testService.saveGeneratedTest(targetFile, this.generatedCode).subscribe({
-      next: () => {
+    const targetSuite = this.aiTargetSuite === 'NEW_SUITE'
+      ? targetFile
+      : targetFile;
+
+    this.testService.saveGeneratedTest(
+      targetFile,
+      this.generatedCode,
+      targetSuite,
+      this.targetUrl?.trim() || undefined
+    ).subscribe({
+      next: (response) => {
         this.isSavingAI = false;
-        this.snackBar.open(`Saved to suite: ${targetFile}`, 'Close', {
+        this.snackBar.open(`Saved to suite: ${response.file_name || targetFile}`, 'Close', {
           duration: 3500,
           panelClass: ['snackbar-success']
         });
@@ -228,7 +237,9 @@ export class TestCaseDialogComponent implements OnInit {
       },
       error: (err) => {
         this.isSavingAI = false;
-        const msg = err?.error?.message || 'Failed to save generated script.';
+        const msg = err?.error?.validation?.error
+          ? `Robot validation failed: ${err.error.validation.error}`
+          : (err?.error?.message || 'Failed to save generated script.');
         this.snackBar.open(msg, 'Close', {
           duration: 5000,
           panelClass: ['snackbar-error']

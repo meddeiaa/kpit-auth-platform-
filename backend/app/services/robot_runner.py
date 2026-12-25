@@ -11,6 +11,8 @@ import json
 from pathlib import Path
 from typing import List, Dict, Optional
 
+from app.utils.safe_paths import resolve_suite
+
 
 class RobotFrameworkRunner:
     """
@@ -138,7 +140,7 @@ class RobotFrameworkRunner:
         
         # Ajouter le fichier/dossier cible
         if suite_file:
-            cmd.append(str(self.suites_dir / suite_file))
+            cmd.append(str(resolve_suite(self.suites_dir, suite_file)))
         else:
             cmd.append(str(self.suites_dir))
         

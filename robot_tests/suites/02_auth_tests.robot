@@ -187,11 +187,37 @@ TC-902 Verify Login with Empty Inputs
     Log    ✅ This is an auto-generated test case
     Sleep    1s    reason=Simulate test execution
 
+TC-AI-API-InvalidLogin
+    [Documentation]    Test endpoint POST /api/auth/login with invalid password and verify 401 Unauthorized response.
+    [Tags]             ai-generated    api
+    Create API Session
+    Login Should Fail With Unauthorized    invalid_user    invalid_password
 
-
-
-TC-API Interne Login Ahmed
-    [Documentation]    Vérifie que la connexion de l'utilisateur Ahmed réussit avec les identifiants valides.
-    [Tags]             ai-generated    api    login_success
+ahmed
+    [Documentation]    Test endpoint de login de ahmed with valid user Ahmed credentials and verify token returned with status 200.
+    [Tags]             ai-generated    api
     Create API Session
     Login Should Succeed    ${AHMED_LOGIN}    ${AHMED_PASSWORD}
+
+TC-AuthAli
+    [Documentation]    Vérifie que l'utilisateur Ali peut s'authentifier avec succès
+    [Tags]             ai-generated    api    login_success
+    Create API Session
+    Login Should Succeed    ${ALI_LOGIN}    ${ALI_PASSWORD}
+
+TC-AI-Dynamic-User-Registration-Cleanup
+    [Documentation]    A new user registers successfully with unique generated data. Verify HTTP 201, verify the returned user role is tester, and return the created user information for cleanup.
+    [Tags]             ai-generated    api    register
+    Create API Session
+    ${response}=    Register New User With Random Data
+    Should Be Equal As Numbers    ${response.status_code}    201
+    Should Be Equal    ${response.json()}[user][role]    tester
+    Delete Test User As Admin    ${response.json()}[user][id]
+
+
+
+TC-AI-01 saralogin
+    [Documentation]    Verify that Sara can authenticate successfully through the KPIT Auth API
+    [Tags]             ai-generated    api    login_success
+    Create API Session
+    Login Should Succeed    ${SARA_LOGIN}    ${SARA_PASSWORD}

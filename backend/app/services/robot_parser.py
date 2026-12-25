@@ -255,24 +255,21 @@ class RobotFrameworkParser:
             "steps_count": steps_count,
             "file_name": file_name
         }
-    
+
     def _extract_test_id(self, test_name_line: str) -> str:
         """
-        Extrait l'ID du test s'il existe (format : TC-XXX).
-        
-        Args:
-            test_name_line (str): Première ligne du test case
-        
-        Returns:
-            str: ID du test (ex: "TC-201") ou "" si absent
+        Extrait l'ID du test.
+        - Si format TC-XXX (ex: TC-001) → retourne "TC-001"
+        - Sinon → retourne la ligne de nom complète nettoyée comme identifiant fallback.
         """
-        # Regex pour trouver TC-XXX au début
-        match = re.match(r'^(TC-\d+)', test_name_line)
+        clean_line = test_name_line.strip()
+        match = re.match(r'^(TC-\d+)', clean_line)
         
         if match:
             return match.group(1)
         
-        return ""
+        # Fallback pour tests IA sans prefixe TC-XXX : on utilise le nom du test
+        return clean_line
 
 
 # ============================================

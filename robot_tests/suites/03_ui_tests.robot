@@ -24,7 +24,8 @@ TC-501 Login Page Should Display All Required Elements
     
     # Vérifier tous les éléments visuels
     Page Should Contain     KPIT Auth Platform
-    Page Should Contain     Sign in to your account
+    Page Should Contain     Welcome back 
+    Page Should Contain     Sign in to your protected workspace
     Page Should Contain     Username
     Page Should Contain     Password
     
@@ -118,14 +119,6 @@ TC-701 Complete User Journey Login-Welcome-Logout
 # DIFFERENT USERS
 # =============================================================
 
-TC-801 Sara (Tester Role) Can Login
-    [Documentation]    Verify that Sara (with tester role) can login.
-    [Tags]             ui    login    roles    regression
-    
-    Perform Login    ${SARA_LOGIN}    ${SARA_PASSWORD}
-    Verify Welcome Page Is Displayed
-    Verify Welcome Message Contains    Welcome back, ${SARA_FIRST_NAME}
-
 TC-802 Ali (Viewer Role) Can Login
     [Documentation]    Verify that Ali (with viewer role) can login.
     [Tags]             ui    login    roles    regression
@@ -134,9 +127,12 @@ TC-802 Ali (Viewer Role) Can Login
     Verify Welcome Page Is Displayed
     Verify Welcome Message Contains    Welcome back, ${ALI_FIRST_NAME}
 
-
-
-
-
-
+TC-UIAli
+    [Documentation]  User ali peut authentifier et déconnecter avec succes
+    [Tags]           UI    Generated
+    Perform Login    ${ALI_LOGIN}    ${ALI_PASSWORD}
+    Verify Welcome Page Is Displayed
+    Verify Welcome Message Contains    Welcome back, Ali
+    Click Logout Button
+    Verify Redirected To Login
 

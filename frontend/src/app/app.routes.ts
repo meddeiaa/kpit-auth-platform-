@@ -1,5 +1,7 @@
 import { Routes } from '@angular/router';
 import { MainLayoutComponent } from './core/layouts/main-layout/main-layout.component';
+import { authGuard } from './core/guards/auth.guard';
+import { roleGuard } from './core/guards/role.guard';
 
 export const routes: Routes = [
   // -------------------------------------------------------------
@@ -33,6 +35,7 @@ export const routes: Routes = [
   {
     path: '',
     component: MainLayoutComponent,
+    canActivate: [authGuard],
     children: [
       // 1. Dashboard
       {
@@ -71,6 +74,8 @@ export const routes: Routes = [
       // 3. Management Section
       {
         path: 'users',
+        canActivate: [roleGuard],
+        data: { roles: ['admin'] },
         loadComponent: () =>
           import('./features/user-management/user-management.component').then(
             m => m.UserManagementComponent
