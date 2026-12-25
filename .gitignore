@@ -231,5 +231,4 @@ dist/
 .env
 .env.txt
 
-AGENTS.md
-.opencode/
+
